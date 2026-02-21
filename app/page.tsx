@@ -27,6 +27,16 @@ interface Stats {
   totalScore: number;
 }
 
+interface GameRef {
+  snake: { x: number; y: number }[];
+  food: { x: number; y: number };
+  direction: { x: number; y: number };
+  nextDirection: { x: number; y: number };
+  score: number;
+  gameStarted: boolean;
+  gameOver: boolean;
+}
+
 export default function Home() {
   const [gameState, setGameState] = useState<GameState>({
     snake: [],
@@ -40,27 +50,53 @@ export default function Home() {
   const [highScore, setHighScore] = useState(0);
   const [stats, setStats] = useState<Stats>({ gamesPlayed: 0, totalScore: 0 });
   const [showStats, setShowStats] = useState(false);
+  
+  const gameRef = useRef<GameRef>({
+    snake: [
+      { x: 10, y: 9 },
+      { x: 10, y: 10 },
+      { x: 10, y: 11 },
+    ],
+    food: { x: 5, y: 5 },
+    direction: { x: 0, y: -1 },
+    nextDirection: { x: 0, y: -1 },
+    score: 0,
+    gameStarted: false,
+    gameOver: false,
+  });
+  
   const gameLoopRef = useRef<NodeJS.Timeout | null>(null);
+  const highScoreRef = useRef(0);
+  const statsRef = useRef<Stats>({ gamesPlayed: 0, totalScore: 0 });
 
   useEffect(() => {
     const storedHighScore = localStorage.getItem("snakeHighScore");
     const storedStats = localStorage.getItem("snakeStats");
     
-    if (storedHighScore) setHighScore(parseInt(storedHighScore, 10));
-    if (storedStats) setStats(JSON.parse(storedStats));
+    if (storedHighScore) {
+      const hs = parseInt(storedHighScore, 10);
+      setHighScore(hs);
+      highScoreRef.current = hs;
+    }
+    if (storedStats) {
+      const s = JSON.parse(storedStats);
+      setStats(s);
+      statsRef.current = s;
+    }
     
     initGame();
   }, []);
 
   const saveStats = useCallback((newStats: Stats) => {
     setStats(newStats);
+    statsRef.current = newStats;
     localStorage.setItem("snakeStats", JSON.stringify(newStats));
   }, []);
 
   const initGame = useCallback(() => {
     if (gameLoopRef.current) clearInterval(gameLoopRef.current);
     
-    setGameState({
+    const initialState: GameRef = {
       snake: [
         { x: 10, y: 9 },
         { x: 10, y: 10 },
@@ -69,6 +105,18 @@ export default function Home() {
       food: { x: 5, y: 5 },
       direction: { x: 0, y: -1 },
       nextDirection: { x: 0, y: -1 },
+      score: 0,
+      gameStarted: false,
+      gameOver: false,
+    };
+    
+    gameRef.current = initialState;
+    
+    setGameState({
+      snake: initialState.snake,
+      food: initialState.food,
+      direction: initialState.direction,
+      nextDirection: initialState.nextDirection,
       score: 0,
       gameOver: false,
       gameStarted: false,
@@ -91,89 +139,136 @@ export default function Home() {
   const startGame = useCallback(() => {
     if (gameLoopRef.current) clearInterval(gameLoopRef.current);
 
-    const speed = 130;
+    gameRef.current.gameStarted = true;
+    gameRef.current.gameOver = false;
+    gameRef.current.direction = { x: 0, y: -1 };
+    gameRef.current.nextDirection = { x: 0, y: -1 };
+    gameRef.current.score = 0;
     
-    setGameState((prev) => ({
+    setGameState(prev => ({
       ...prev,
       gameStarted: true,
       gameOver: false,
       direction: { x: 0, y: -1 },
       nextDirection: { x: 0, y: -1 },
+      score: 0,
     }));
 
+    const speed = 130;
+    
     gameLoopRef.current = setInterval(() => {
-      setGameState((prev) => {
-        if (!prev.gameStarted || prev.gameOver) return prev;
+      const game = gameRef.current;
+      
+      if (!game.gameStarted || game.gameOver) {
+        if (gameLoopRef.current) clearInterval(gameLoopRef.current);
+        return;
+      }
 
-        const direction = prev.nextDirection;
-        const head = {
-          x: prev.snake[0].x + direction.x,
-          y: prev.snake[0].y + direction.y,
-        };
+      const direction = game.nextDirection;
+      const head = {
+        x: game.snake[0].x + direction.x,
+        y: game.snake[0].y + direction.y,
+      };
 
-        if (head.x < 0 || head.x >= TILE_COUNT || head.y < 0 || head.y >= TILE_COUNT) {
-          clearInterval(gameLoopRef.current!);
-          
-          const newHighScore = Math.max(prev.score, highScore);
-          if (newHighScore > highScore) {
-            setHighScore(newHighScore);
-            localStorage.setItem("snakeHighScore", newHighScore.toString());
-          }
-          
-          const newStats = {
-            gamesPlayed: stats.gamesPlayed + 1,
-            totalScore: stats.totalScore + prev.score,
-          };
-          saveStats(newStats);
-          
-          return { ...prev, gameOver: true, gameStarted: false };
-        }
-
-        if (prev.snake.some((seg) => seg.x === head.x && seg.y === head.y)) {
-          clearInterval(gameLoopRef.current!);
-          
-          const newHighScore = Math.max(prev.score, highScore);
-          if (newHighScore > highScore) {
-            setHighScore(newHighScore);
-            localStorage.setItem("snakeHighScore", newHighScore.toString());
-          }
-          
-          const newStats = {
-            gamesPlayed: stats.gamesPlayed + 1,
-            totalScore: stats.totalScore + prev.score,
-          };
-          saveStats(newStats);
-          
-          return { ...prev, gameOver: true, gameStarted: false };
-        }
-
-        const newSnake = [head, ...prev.snake];
+      // Check wall collision
+      if (head.x < 0 || head.x >= TILE_COUNT || head.y < 0 || head.y >= TILE_COUNT) {
+        if (gameLoopRef.current) clearInterval(gameLoopRef.current);
+        game.gameOver = true;
+        game.gameStarted = false;
         
-        if (head.x === prev.food.x && head.y === prev.food.y) {
-          const newScore = prev.score + 10;
-          const newFood = spawnFood(newSnake);
-          return { ...prev, snake: newSnake, food: newFood, score: newScore, direction: direction };
-        } else {
-          newSnake.pop();
-          return { ...prev, snake: newSnake, direction: direction };
+        // Update high score
+        if (game.score > highScoreRef.current) {
+          highScoreRef.current = game.score;
+          setHighScore(game.score);
+          localStorage.setItem("snakeHighScore", game.score.toString());
         }
-      });
+        
+        // Update stats
+        const newStats = {
+          gamesPlayed: statsRef.current.gamesPlayed + 1,
+          totalScore: statsRef.current.totalScore + game.score,
+        };
+        saveStats(newStats);
+        
+        setGameState(prev => ({ ...prev, gameOver: true, gameStarted: false }));
+        return;
+      }
+
+      // Check self collision
+      if (game.snake.some((seg) => seg.x === head.x && seg.y === head.y)) {
+        if (gameLoopRef.current) clearInterval(gameLoopRef.current);
+        game.gameOver = true;
+        game.gameStarted = false;
+        
+        if (game.score > highScoreRef.current) {
+          highScoreRef.current = game.score;
+          setHighScore(game.score);
+          localStorage.setItem("snakeHighScore", game.score.toString());
+        }
+        
+        const newStats = {
+          gamesPlayed: statsRef.current.gamesPlayed + 1,
+          totalScore: statsRef.current.totalScore + game.score,
+        };
+        saveStats(newStats);
+        
+        setGameState(prev => ({ ...prev, gameOver: true, gameStarted: false }));
+        return;
+      }
+
+      // Add new head
+      const newSnake = [head, ...game.snake];
+      
+      // Check if ate food
+      if (head.x === game.food.x && head.y === game.food.y) {
+        // ATE FOOD - grow snake (don't pop tail)
+        game.score += 10;
+        game.food = spawnFood(newSnake);
+        game.snake = newSnake;
+        game.direction = direction;
+        
+        setGameState(prev => ({
+          ...prev,
+          snake: newSnake,
+          food: game.food,
+          score: game.score,
+          direction: direction,
+        }));
+      } else {
+        // DIDN'T EAT - pop tail to maintain size
+        newSnake.pop();
+        game.snake = newSnake;
+        game.direction = direction;
+        
+        setGameState(prev => ({
+          ...prev,
+          snake: newSnake,
+          direction: direction,
+        }));
+      }
     }, speed);
 
     return () => {
       if (gameLoopRef.current) clearInterval(gameLoopRef.current);
     };
-  }, [highScore, stats, spawnFood, saveStats]);
+  }, [spawnFood, saveStats]);
 
   const handleDirectionChange = useCallback((dir: { x: number; y: number }) => {
-    setGameState((prev) => {
-      if (!prev.gameStarted || prev.gameOver) return prev;
-      
-      if (dir.x === -prev.nextDirection.x && dir.y === -prev.nextDirection.y && (dir.x !== 0 || dir.y !== 0)) {
-        return prev;
-      }
-      return { ...prev, nextDirection: dir };
-    });
+    const game = gameRef.current;
+    
+    if (!game.gameStarted || game.gameOver) return;
+    
+    // Prevent reversing direction
+    if (dir.x === -game.nextDirection.x && dir.y === -game.nextDirection.y && (dir.x !== 0 || dir.y !== 0)) {
+      return;
+    }
+    
+    game.nextDirection = dir;
+    
+    setGameState(prev => ({
+      ...prev,
+      nextDirection: dir,
+    }));
   }, []);
 
   const handleRestart = useCallback(() => {
@@ -182,7 +277,7 @@ export default function Home() {
   }, [initGame, startGame]);
 
   return (
-    <main className="min-h-[100dvh] w-full flex flex-col items-center justify-center bg-zinc-950 px-4 overflow-hidden">
+    <main className="min-h-[100dvh] w-full flex flex-col items-center justify-center bg-zinc-950 px-4 overflow-hidden pb-safe">
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[600px] h-[400px] bg-gradient-to-b from-zinc-800/20 to-transparent blur-3xl" />
         <div className="absolute bottom-0 left-1/4 w-64 h-64 bg-emerald-500/5 rounded-full blur-3xl" />
